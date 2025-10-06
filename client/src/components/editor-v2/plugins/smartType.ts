@@ -144,20 +144,26 @@ function getCompletions(state: EditorState, pos: number): CompletionState | null
       };
     }
     
-    // Location after INT./EXT.
+    // Location after INT./EXT. (but before " - " if present)
     const locMatch = /^(INT\.|EXT\.|I\/E\.|E\/I\.)\s+(.*)$/.exec(upperText);
     if (locMatch) {
-      const partial = locMatch[2].replace(/\s+-.*$/, '').trim();
-      from = $pos.pos - locMatch[2].length;
-      
-      data.locations.forEach(loc => {
-        if (loc.startsWith(partial)) {
-          options.push({ label: loc, type: 'location' });
+      const fullLocationPart = locMatch[2];
+      const partial = fullLocationPart.replace(/\s+-.*$/, '').trim();
+
+      // Only show location completions if we're NOT after a dash
+      // (i.e., we're typing the location, not the time of day)
+      if (!fullLocationPart.includes(' - ')) {
+        from = $pos.pos - partial.length; // Only replace the partial location text, not the whole thing
+
+        data.locations.forEach(loc => {
+          if (loc.startsWith(partial)) {
+            options.push({ label: loc, type: 'location' });
+          }
+        });
+
+        if (options.length > 0) {
+          return { active: true, from, to: $pos.pos, options, selected: 0 };
         }
-      });
-      
-      if (options.length > 0) {
-        return { active: true, from, to: $pos.pos, options, selected: 0 };
       }
     }
     
@@ -246,12 +252,12 @@ export function completionPlugin(): Plugin<CompletionState> {
       
       handleKeyDown(view, event) {
         const completion = completionKey.getState(view.state);
-        
+
         // Only handle keys if dropdown is actually showing
         if (!completion || !completion.active || completion.options.length === 0) {
           return false;
         }
-        
+
         switch (event.key) {
           case 'ArrowDown':
             event.preventDefault();
@@ -263,7 +269,7 @@ export function completionPlugin(): Plugin<CompletionState> {
             });
             view.dispatch(downTr);
             return true;
-            
+
           case 'ArrowUp':
             event.preventDefault();
             const prevSelected = (completion.selected - 1 + completion.options.length) % completion.options.length;
@@ -274,13 +280,28 @@ export function completionPlugin(): Plugin<CompletionState> {
             });
             view.dispatch(upTr);
             return true;
-            
-          case 'Enter':
+
           case 'Tab':
+            // Tab key applies completion
             event.preventDefault();
             applyCompletion(view, completion);
             return true;
-            
+
+          case 'Enter':
+            // Enter key applies completion ONLY if there are options and user has typed something
+            // If the completion just appeared automatically (like after typing " - "), let Enter work normally
+            const $pos = view.state.doc.resolve(view.state.selection.from);
+            const textInRange = view.state.doc.textBetween(completion.from, completion.to);
+
+            // Only intercept Enter if user has actually typed characters that match the completion
+            if (textInRange.trim().length > 0) {
+              event.preventDefault();
+              applyCompletion(view, completion);
+              return true;
+            }
+            // Otherwise, let Enter work normally to create new line
+            return false;
+
           case 'Escape':
             event.preventDefault();
             view.dispatch(view.state.tr.setMeta(completionKey, {
@@ -288,7 +309,7 @@ export function completionPlugin(): Plugin<CompletionState> {
             }));
             return true;
         }
-        
+
         return false;
       },
       
